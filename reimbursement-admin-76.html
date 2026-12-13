@@ -121,6 +121,10 @@
   .lrow .lacts .row2 button{flex:1;padding:7px 4px;font-size:12px}
   @media (max-width:1000px){ .lrow{grid-template-columns:22px 1fr 1fr;} .lrow .c-pay,.lrow .c-files{grid-column:2/4} .lrow .c-act{grid-column:1/4} .lrow .lacts{flex-direction:row;flex-wrap:wrap} .lrow .lacts>button{flex:1;min-width:120px} }
   @media (max-width:600px){ .lrow{grid-template-columns:22px 1fr} .lrow .col{grid-column:2/3} .lrow .c-act{grid-column:1/3} }
+  .recno{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:#5a6b8a}
+  .recno input{width:90px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;font-size:13px;text-transform:uppercase}
+  .recno input.saved{border-color:var(--ok);background:#f1faec}
+  .recno input.bad{border-color:#e06666;background:#fdecec}
   /* Μπάρα ομαδικών */
   .bulk{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:90;background:var(--blue);color:#fff;border-radius:14px;padding:10px 12px;display:none;gap:8px;align-items:center;flex-wrap:wrap;box-shadow:0 10px 30px rgba(18,28,48,.35);max-width:calc(100% - 24px)}
   .bulk.show{display:flex}
@@ -238,7 +242,8 @@
     <div class="erow"><div><label>Ταμείο / Εκδήλωση</label><input id="e_fund"></div><div><label>Ποσό (€)</label><input id="e_amount" inputmode="decimal"></div></div>
     <div class="erow"><div><label>Προμηθευτής</label><input id="e_supplier"></div><div><label>Ημ. αγοράς</label><input id="e_purchaseDate" type="date"></div></div>
     <div class="erow"><div><label>Ημ. αιτήματος (υποβολής)</label><input id="e_submitDate" type="date"></div><div><label>Ημ. καταχώρησης</label><input id="e_recordDate" type="date"></div></div>
-    <div class="erow"><div><label>Ημ. πληρωμής</label><input id="e_payDate" type="date"></div><div></div></div>
+    <div class="erow"><div><label>Ημ. πληρωμής</label><input id="e_payDate" type="date"></div><div><label>Αρ. απόδειξης ταμία (E##)</label><input id="e_receiptNo" placeholder="π.χ. E31" style="text-transform:uppercase"></div></div>
+    <label>Εκδήλωση (κωδικός CashBook)</label><select id="e_evCode" style="width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font-size:14px;background:#fff"></select>
     <label>Τράπεζα</label><input id="e_bank">
     <div class="erow"><div><label>Δικαιούχος</label><input id="e_beneficiary"></div><div><label>IBAN / Λογ/σμός</label><input id="e_iban"></div></div>
     <div class="eact"><button class="ecancel" id="editCancel">Άκυρο</button><button class="esave" id="editSave">Αποθήκευση</button></div>
@@ -461,11 +466,26 @@ function latin(t){
 function payRef(r){
   var fc=String(r.fund||'').split(' ')[0].toUpperCase(); if(!/^[A-Z]{2}$/.test(fc)) fc='';
   var ev=EVENTS_MAP[r.evCode]||null;
-  var tail=[fc, r.evCat||'', r.evCode||''].filter(Boolean).join(' ');
+  var tail=[fc, r.evCat||'', r.evCode||'', r.receiptNo||''].filter(Boolean).join(' ');
   var text=(ev && ev.latin) || latin(r.subject || r.supplier || '');
   var room=35-(tail?tail.length+1:0);
   text=text.slice(0, Math.max(room,0)).trim();
   return (text+(tail?' '+tail:'')).trim();
+}
+/* E## (Τρεχούμενος) / SE## (Όψεως)· κενό = σβήνει· null = άκυρο */
+function normRec(v){ v=String(v||'').replace(/\s+/g,'').toUpperCase(); if(!v) return ''; return /^S?E\d+$/.test(v) ? v : null; }
+function recBox(r){
+  return '<div class="recno"><span>Αρ. απόδειξης ταμία</span><input class="recin" value="'+esc(r.receiptNo||'')+'" placeholder="π.χ. E31" title="Γράψε τον αριθμό απόδειξης (E## ή SE##) — μπαίνει στο τέλος της αιτιολογίας"></div>';
+}
+function saveRec(row, inp){
+  var v=normRec(inp.value), r=findRow(row);
+  if(v===null){ inp.classList.add('bad'); msg('Ο αριθμός απόδειξης γράφεται π.χ. E31 ή SE4.','bad'); return; }
+  if(!r || (r.receiptNo||'')===v){ inp.value=v; return; }
+  r.receiptNo=v;
+  post(withBase({ action:'updateRow', row:Number(row), fields:{ receiptNo:v } }));
+  refreshItem(row);
+  var ni=document.querySelector('#list [data-row="'+row+'"] .recin'); if(ni) ni.classList.add('saved');
+  msg(v ? ('Αρ. απόδειξης '+v+' αποθηκεύτηκε.') : 'Ο αρ. απόδειξης σβήστηκε.','info');
 }
 function copyButtons(r){
   var b=[], ref=payRef(r);
@@ -475,7 +495,7 @@ function copyButtons(r){
   if(r.iban) b.push('<button type="button" class="cp" data-cp="'+esc(String(r.iban).replace(/\s+/g,''))+'">📋 IBAN</button>');
   if(r.beneficiary) b.push('<button type="button" class="cp" data-cp="'+esc(r.beneficiary)+'">📋 Δικαιούχος</button>');
   else if(r.payType!=='Απευθείας στον προμηθευτή' && r.name) b.push('<button type="button" class="cp" data-cp="'+esc(r.name)+'">📋 Όνομα</button>');
-  return '<div class="copies">'+b.join('')+'</div>';
+  return '<div class="copies">'+b.join('')+'</div>'+recBox(r);
 }
 function copyBulkList(){
   var rows=pickedRows(); if(!rows.length) return;
@@ -603,7 +623,7 @@ function rowHTML(r){
   var cls=(st(r)==='Ακυρώθηκε'?'is-cancelled ':'')+(isLate(r)?'late ':'')+(picked[r.row]?'picked':'');
   return '<tr class="'+cls+'" data-row="'+r.row+'">'+
     '<td><input type="checkbox" class="sel"'+(picked[r.row]?' checked':'')+'></td>'+
-    '<td>'+esc(r.id)+'<br><small>αίτ. '+esc(r.date)+'</small>'+(r.purchaseDate?'<br><small>έξοδο '+esc(r.purchaseDate)+'</small>':'')+'</td>'+
+    '<td>'+esc(r.id)+(r.receiptNo?' <b>'+esc(r.receiptNo)+'</b>':'')+'<br><small>αίτ. '+esc(r.date)+'</small>'+(r.purchaseDate?'<br><small>έξοδο '+esc(r.purchaseDate)+'</small>':'')+'</td>'+
     '<td><b>'+esc(r.name)+'</b><br><small>'+esc(r.phone||'')+'</small></td>'+
     '<td>'+esc(fundTxt(r))+'</td>'+
     '<td>'+esc(r.subject)+'<br><small>'+esc(r.supplier)+(r.payType==='Απευθείας στον προμηθευτή'?' · απευθείας':'')+'</small></td>'+
@@ -641,6 +661,7 @@ function bindItem(el){
     };
   });
   $$('.cp',el).forEach(function(btn){ btn.onclick=function(){ copyText(btn.getAttribute('data-cp'), btn); }; });
+  $$('.recin',el).forEach(function(inp){ inp.onchange=function(){ saveRec(row, inp); }; inp.onkeydown=function(e){ if(e.key==='Enter'){ e.preventDefault(); inp.blur(); } }; });
   var sel=el.querySelector('.sel');
   if(sel) sel.onchange=function(){ if(sel.checked) picked[row]=1; else delete picked[row]; el.classList.toggle('picked', sel.checked); renderBulk(); };
 }
@@ -818,13 +839,22 @@ function openEdit(row){
   $('#e_supplier').value=r.supplier||''; $('#e_purchaseDate').value=r.purchaseDate||'';
   $('#e_submitDate').value=r.submitDate||''; $('#e_recordDate').value=r.recordDate||''; $('#e_payDate').value=r.payDate||'';
   $('#e_bank').value=r.bank||''; $('#e_beneficiary').value=r.beneficiary||''; $('#e_iban').value=r.iban||'';
+  $('#e_receiptNo').value=r.receiptNo||'';
+  var es=$('#e_evCode'); es.innerHTML='<option value="">— Καμία (όχι εκδήλωση) —</option>'+
+    Object.keys(EVENTS_MAP).sort().map(function(c){ return '<option value="'+esc(c)+'">'+esc(c+' · '+EVENTS_MAP[c].name+(EVENTS_MAP[c].cat?' ('+EVENTS_MAP[c].cat+')':''))+'</option>'; }).join('');
+  if(r.evCode && !EVENTS_MAP[r.evCode]) es.innerHTML+='<option value="'+esc(r.evCode)+'">'+esc(r.evCode)+' (ανενεργή)</option>';
+  es.value=r.evCode||'';
   $('#editModal').classList.add('show');
 }
 function closeEdit(){ $('#editModal').classList.remove('show'); editingRow=null; }
 function sendEdit(){
   if(!editingRow){ return; }
   var row=editingRow;
+  var rec=normRec($('#e_receiptNo').value);
+  if(rec===null){ alert('Ο αριθμός απόδειξης γράφεται π.χ. E31 (Τρεχούμενος) ή SE4 (Όψεως) — ή άφησέ τον κενό.'); return; }
+  var evc=$('#e_evCode').value, r0=findRow(row);
   var fields={
+    receiptNo:rec, evCode:evc, evCat: evc ? ((EVENTS_MAP[evc] && EVENTS_MAP[evc].cat) || (r0 && r0.evCat) || '') : '',
     first:$('#e_first').value.trim(), last:$('#e_last').value.trim(), phone:$('#e_phone').value.trim(),
     subject:$('#e_subject').value.trim(), fund:$('#e_fund').value.trim(), amount:$('#e_amount').value.trim().replace(',','.'),
     supplier:$('#e_supplier').value.trim(), purchaseDate:$('#e_purchaseDate').value.trim(),
@@ -842,10 +872,10 @@ function csvCell(v){ v=String(v==null?'':v); return /[;"\n]/.test(v) ? ('"'+v.re
 function exportCsv(){
   var rows = pickedRows().length ? pickedRows() : viewRows;
   if(!rows.length){ msg('Δεν υπάρχουν δεδομένα για εξαγωγή.','bad'); return; }
-  var cols=['Α/Α','Ημ/νία υποβολής','Όνομα','Τηλέφωνο','Ταμείο / Εκδήλωση','Αφορά','Προμηθευτής','Ημ.αγοράς','Ποσό (€)','Τύπος πληρωμής','Ξαναέλαβε','Τραπεζικά πού','Τράπεζα','Δικαιούχος','IBAN','Κατάσταση','Ημ.καταχώρησης','Ημ.πληρωμής','Υπεύθυνος','Αποδείξεις','Στοιχεία προμηθευτή','Κωδ. δράσης/εκδ.','Κατηγορία CashBook','Αιτιολογία'];
+  var cols=['Α/Α','Ημ/νία υποβολής','Όνομα','Τηλέφωνο','Ταμείο / Εκδήλωση','Αφορά','Προμηθευτής','Ημ.αγοράς','Ποσό (€)','Τύπος πληρωμής','Ξαναέλαβε','Τραπεζικά πού','Τράπεζα','Δικαιούχος','IBAN','Κατάσταση','Ημ.καταχώρησης','Ημ.πληρωμής','Υπεύθυνος','Αποδείξεις','Στοιχεία προμηθευτή','Κωδ. δράσης/εκδ.','Κατηγορία CashBook','Αρ. απόδειξης ταμία','Αιτιολογία'];
   var lines=[cols.join(';')];
   rows.forEach(function(r){
-    lines.push([r.id,r.date,r.name,r.phone,r.fund,r.subject,r.supplier,r.purchaseDate,r.amount,r.payType,r.returning,r.bankLoc,r.bank,r.beneficiary,r.iban,st(r),r.recordDate||'',r.payDate||'',r.responsible||'',(r.receipts||[]).join(' | '),(r.bankDocs||[]).join(' | '),r.evCode||'',r.evCat||'',payRef(r)].map(csvCell).join(';'));
+    lines.push([r.id,r.date,r.name,r.phone,r.fund,r.subject,r.supplier,r.purchaseDate,r.amount,r.payType,r.returning,r.bankLoc,r.bank,r.beneficiary,r.iban,st(r),r.recordDate||'',r.payDate||'',r.responsible||'',(r.receipts||[]).join(' | '),(r.bankDocs||[]).join(' | '),r.evCode||'',r.evCat||'',r.receiptNo||'',payRef(r)].map(csvCell).join(';'));
   });
   var blob=new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
   var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='Εξοδα_'+(currentYear||'')+'.csv'; document.body.appendChild(a); a.click(); a.remove();
