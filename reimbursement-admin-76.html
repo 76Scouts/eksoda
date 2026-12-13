@@ -257,6 +257,7 @@ function isoDaysAgo(n){ var d=new Date(Date.now()-n*86400000),m=('0'+(d.getMonth
 function todayISO(){ return isoDaysAgo(0); }
 
 var currentRows=[], currentYear='', viewRows=[];
+var EVENTS_MAP={};   // EV## → {code,name,fund,cat,latin} από το tab «Ρυθμίσεις»
 var STATUS_ORDER=['Εκκρεμεί','Καταχωρήθηκε','Απεστάλη','Μετρητά','Ακυρώθηκε'];
 var STATUS_CLS={'Εκκρεμεί':'c-pend','Καταχωρήθηκε':'c-rec','Απεστάλη':'c-paid','Μετρητά':'c-cash','Ακυρώθηκε':'c-canc'};
 var LATE_DAYS=7;               // «Εκκρεμεί» πάνω από τόσες μέρες → κόκκινο
@@ -330,6 +331,7 @@ function handleList(res){
   $('#count').textContent='';
   if(!res || !res.ok){ msg(res && res.error==='auth' ? 'Λάθος κλειδί.' : 'Σφάλμα φόρτωσης.','bad'); return; }
   currentRows = res.rows||[]; currentYear = res.year; picked={};
+  EVENTS_MAP={}; (res.events||[]).forEach(function(e){ EVENTS_MAP[e.code]=e; });
   var has = currentRows.length>0;
   $('#tools').style.display = has ? 'flex' : 'none';
   $('#filters').style.display = has ? 'flex' : 'none';
@@ -442,8 +444,32 @@ function copyText(t, btn){
   if(navigator.clipboard && window.isSecureContext){ navigator.clipboard.writeText(t).then(ok, fallback); } else fallback();
   function fallback(){ var ta=document.createElement('textarea'); ta.value=t; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); try{ document.execCommand('copy'); ok(); }catch(e){ msg('Δεν έγινε αντιγραφή — αντέγραψέ το χειροκίνητα: '+t,'bad'); } ta.remove(); }
 }
+/* Ταμείο + εκδήλωση για εμφάνιση: «TS Ταμείο Συστήματος · EV02 Gingerbread Ομάδας (D1)» */
+function fundTxt(r){
+  if(!r.evCode) return r.fund||'';
+  var ev=EVENTS_MAP[r.evCode];
+  return (r.fund||'')+' · '+r.evCode+(ev?' '+ev.name:'')+(r.evCat?' ('+r.evCat+')':'');
+}
+/* Ελληνικά → λατινικά κεφαλαία για την αιτιολογία τράπεζας */
+function latin(t){
+  var m={'Α':'A','Β':'V','Γ':'G','Δ':'D','Ε':'E','Ζ':'Z','Η':'I','Θ':'TH','Ι':'I','Κ':'K','Λ':'L','Μ':'M','Ν':'N','Ξ':'X','Ο':'O','Π':'P','Ρ':'R','Σ':'S','Τ':'T','Υ':'Y','Φ':'F','Χ':'X','Ψ':'PS','Ω':'O'};
+  t=String(t||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase();
+  return t.split('').map(function(c){ return m[c]!==undefined?m[c]:c; }).join('').replace(/[^A-Z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+}
+/* Αιτιολογία πληρωμής ≤35 χαρακτήρες, κωδικός ΠΑΝΤΑ στο τέλος: «<ΚΕΙΜΕΝΟ> <ΤΑΜΕΙΟ> <ΚΑΤ> <EV##>».
+   Αν δεν χωράει, κόβεται το κείμενο — ποτέ ο κωδικός. */
+function payRef(r){
+  var fc=String(r.fund||'').split(' ')[0].toUpperCase(); if(!/^[A-Z]{2}$/.test(fc)) fc='';
+  var ev=EVENTS_MAP[r.evCode]||null;
+  var tail=[fc, r.evCat||'', r.evCode||''].filter(Boolean).join(' ');
+  var text=(ev && ev.latin) || latin(r.subject || r.supplier || '');
+  var room=35-(tail?tail.length+1:0);
+  text=text.slice(0, Math.max(room,0)).trim();
+  return (text+(tail?' '+tail:'')).trim();
+}
 function copyButtons(r){
-  var b=[];
+  var b=[], ref=payRef(r);
+  if(ref) b.push('<button type="button" class="cp" data-cp="'+esc(ref)+'" title="Αιτιολογία τράπεζας (≤35): '+esc(ref)+'">📋 Αιτιολογία</button>');
   b.push('<button type="button" class="cp" data-cp="'+esc(r.id)+'" title="Αναφορά πληρωμής (για e-banking και ταμείο)">📋 Α/Α</button>');
   b.push('<button type="button" class="cp" data-cp="'+num(r.amount).toFixed(2)+'">📋 Ποσό</button>');
   if(r.iban) b.push('<button type="button" class="cp" data-cp="'+esc(String(r.iban).replace(/\s+/g,''))+'">📋 IBAN</button>');
@@ -453,9 +479,9 @@ function copyButtons(r){
 }
 function copyBulkList(){
   var rows=pickedRows(); if(!rows.length) return;
-  var lines=rows.map(function(r){ return [r.id, r.beneficiary||r.name, (r.iban?String(r.iban).replace(/\s+/g,''):('— '+(r.bank||'')+(r.returning==='Ναι'?' (αποθηκευμένος)':''))), num(r.amount).toFixed(2), r.fund].join('\t'); });
+  var lines=rows.map(function(r){ return [r.id, r.beneficiary||r.name, (r.iban?String(r.iban).replace(/\s+/g,''):('— '+(r.bank||'')+(r.returning==='Ναι'?' (αποθηκευμένος)':''))), num(r.amount).toFixed(2), r.fund, payRef(r)].join('\t'); });
   var tot=rows.reduce(function(a,r){ return a+num(r.amount); },0);
-  copyText(['Α/Α\tΔικαιούχος\tIBAN / Τράπεζα\tΠοσό\tΤαμείο'].concat(lines).concat(['\t\tΣΥΝΟΛΟ\t'+tot.toFixed(2)]).join('\n'), $('#bulkCopy'));
+  copyText(['Α/Α\tΔικαιούχος\tIBAN / Τράπεζα\tΠοσό\tΤαμείο\tΑιτιολογία'].concat(lines).concat(['\t\tΣΥΝΟΛΟ\t'+tot.toFixed(2)]).join('\n'), $('#bulkCopy'));
 }
 
 /* ── Κάρτες / πίνακας ── */
@@ -503,7 +529,7 @@ function cardHTML(r){
       statusBadge(r)+
     '</div></div><div class="amt">'+eur(r.amount)+'</div></div>'+
     '<div class="meta">'+
-      '<div><span class="k">Ταμείο:</span> '+esc(r.fund)+'</div>'+
+      '<div><span class="k">Ταμείο:</span> '+esc(fundTxt(r))+'</div>'+
       '<div><span class="k">Αφορά:</span> '+esc(r.subject)+'</div>'+
       descLine+
       '<div><span class="k">Προμηθευτής:</span> '+esc(r.supplier)+' · '+esc(r.purchaseDate)+'</div>'+
@@ -544,7 +570,7 @@ function listHTML(r){
       '<div class="h">Βαθμοφόρος · Έξοδο</div>'+
       '<div class="name">'+esc(r.name)+'</div>'+
       '<div class="k">'+esc(r.phone||'')+(r.email?' · '+esc(r.email):'')+'</div>'+
-      '<div style="margin-top:6px"><span class="k">Ταμείο:</span> '+esc(r.fund)+'</div>'+
+      '<div style="margin-top:6px"><span class="k">Ταμείο:</span> '+esc(fundTxt(r))+'</div>'+
       '<div><span class="k">Αφορά:</span> '+esc(r.subject)+'</div>'+
       '<div><span class="k">Προμηθευτής:</span> '+esc(r.supplier)+'</div>'+
       descLine+
@@ -579,7 +605,7 @@ function rowHTML(r){
     '<td><input type="checkbox" class="sel"'+(picked[r.row]?' checked':'')+'></td>'+
     '<td>'+esc(r.id)+'<br><small>αίτ. '+esc(r.date)+'</small>'+(r.purchaseDate?'<br><small>έξοδο '+esc(r.purchaseDate)+'</small>':'')+'</td>'+
     '<td><b>'+esc(r.name)+'</b><br><small>'+esc(r.phone||'')+'</small></td>'+
-    '<td>'+esc(r.fund)+'</td>'+
+    '<td>'+esc(fundTxt(r))+'</td>'+
     '<td>'+esc(r.subject)+'<br><small>'+esc(r.supplier)+(r.payType==='Απευθείας στον προμηθευτή'?' · απευθείας':'')+'</small></td>'+
     '<td class="num">'+eur(r.amount)+'</td>'+
     '<td>'+statusBadge(r)+(r.payDate?'<br><small>πληρ. '+esc(r.payDate)+'</small>':'')+'</td>'+
@@ -816,10 +842,10 @@ function csvCell(v){ v=String(v==null?'':v); return /[;"\n]/.test(v) ? ('"'+v.re
 function exportCsv(){
   var rows = pickedRows().length ? pickedRows() : viewRows;
   if(!rows.length){ msg('Δεν υπάρχουν δεδομένα για εξαγωγή.','bad'); return; }
-  var cols=['Α/Α','Ημ/νία υποβολής','Όνομα','Τηλέφωνο','Ταμείο / Εκδήλωση','Αφορά','Προμηθευτής','Ημ.αγοράς','Ποσό (€)','Τύπος πληρωμής','Ξαναέλαβε','Τραπεζικά πού','Τράπεζα','Δικαιούχος','IBAN','Κατάσταση','Ημ.καταχώρησης','Ημ.πληρωμής','Υπεύθυνος','Αποδείξεις','Στοιχεία προμηθευτή'];
+  var cols=['Α/Α','Ημ/νία υποβολής','Όνομα','Τηλέφωνο','Ταμείο / Εκδήλωση','Αφορά','Προμηθευτής','Ημ.αγοράς','Ποσό (€)','Τύπος πληρωμής','Ξαναέλαβε','Τραπεζικά πού','Τράπεζα','Δικαιούχος','IBAN','Κατάσταση','Ημ.καταχώρησης','Ημ.πληρωμής','Υπεύθυνος','Αποδείξεις','Στοιχεία προμηθευτή','Κωδ. δράσης/εκδ.','Κατηγορία CashBook','Αιτιολογία'];
   var lines=[cols.join(';')];
   rows.forEach(function(r){
-    lines.push([r.id,r.date,r.name,r.phone,r.fund,r.subject,r.supplier,r.purchaseDate,r.amount,r.payType,r.returning,r.bankLoc,r.bank,r.beneficiary,r.iban,st(r),r.recordDate||'',r.payDate||'',r.responsible||'',(r.receipts||[]).join(' | '),(r.bankDocs||[]).join(' | ')].map(csvCell).join(';'));
+    lines.push([r.id,r.date,r.name,r.phone,r.fund,r.subject,r.supplier,r.purchaseDate,r.amount,r.payType,r.returning,r.bankLoc,r.bank,r.beneficiary,r.iban,st(r),r.recordDate||'',r.payDate||'',r.responsible||'',(r.receipts||[]).join(' | '),(r.bankDocs||[]).join(' | '),r.evCode||'',r.evCat||'',payRef(r)].map(csvCell).join(';'));
   });
   var blob=new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
   var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='Εξοδα_'+(currentYear||'')+'.csv'; document.body.appendChild(a); a.click(); a.remove();

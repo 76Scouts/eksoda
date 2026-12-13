@@ -328,10 +328,17 @@ var FALLBACK_FUNDS = ['TS Ταμείο Συστήματος','TA Ταμείο Α
   'PR Πρόβλεψη (υποταμείο TS)','TV Ταμείο Βαθμοφόρων','PK Ειδικό Project ΚΑ','PO Ειδικό Ανακαίνιση ΟΠ',
   'EP Ειδικό Επίλεκτος','Άλλο'];
 
-// Εκδηλώσεις της 76ης — «καλάθι εκδηλώσεων» χρονιάς (Πρακτικά Προγραμματισμού). «Άλλη εκδήλωση» → ελεύθερο κείμενο.
-var EVENTS = ['Αγιασμός – Ανάβαση – Εναρκτήρια','Παλαιοί (Γενέθλια)','Χριστουγεννιάτικη','Λαμπάδες (Πασχαλινές)',
-  'Λαχνοί / Λαχειοφόρος','Burgerόψωμο (βαθμοφόροι)','Πορεία Βαθμοφόρων','Λοκμάδες',
-  'Μπούκκωμα – Αιμοδοσία','Τελική Εκδήλωση','Άλλη εκδήλωση'];
+// Εκδηλώσεις: η λίστα έρχεται από το Sheet (tab «Ρυθμίσεις», στήλες D–I) μαζί με τα ταμεία.
+// Αυτή εδώ είναι ΜΟΝΟ fallback αν δεν απαντήσει ο server. Νέες εκδηλώσεις (EV05, EV06…) μπαίνουν στο Sheet, όχι εδώ.
+// Δράσεις (DA/DO/DK/KAT) ΔΕΝ μπαίνουν — η φόρμα δεν δέχεται έξοδα δράσεων.
+var FALLBACK_EVENTS = [
+  {code:'EV01', name:'Συνάντηση Παλαιών & Φίλων 23/10'},
+  {code:'EV02', name:'Gingerbread Ομάδας'},
+  {code:'EV03', name:'Δημοπρασία πινάκων Αγέλης'},
+  {code:'EV04', name:'Ένα δώρο, ένα χαμόγελο'}
+];
+var OTHER_EVENT = 'Άλλη εκδήλωση';
+var EVENT_NAMES = {};
 
 var receipts = [];   // {name,type,data(base64)}
 var $ = function(s,r){return (r||document).querySelector(s)};
@@ -341,7 +348,20 @@ function fill(sel, items){
   var el = $('[name="'+sel+'"]');
   items.forEach(function(v){ var o=document.createElement('option'); o.value=v; o.textContent=v; el.appendChild(o); });
 }
-fill('bank', BANKS); fill('bankNew', BANKS); fill('event', EVENTS);
+fill('bank', BANKS); fill('bankNew', BANKS);
+function fillEvents(list){
+  var el=$('[name="event"]'), keep=el.value;
+  while(el.options.length>1) el.remove(1);
+  EVENT_NAMES={};
+  (list||[]).forEach(function(e){
+    if(!e || !/^EV\d+$/.test(String(e.code||''))) return;          // μόνο εκδηλώσεις, ποτέ δράσεις
+    var o=document.createElement('option'); o.value=e.code; o.textContent=e.code+' · '+e.name; el.appendChild(o);
+    EVENT_NAMES[e.code]=e.name;
+  });
+  var o=document.createElement('option'); o.value=OTHER_EVENT; o.textContent=OTHER_EVENT; el.appendChild(o);
+  if(keep) el.value=keep;
+}
+fillEvents(FALLBACK_EVENTS);
 
 /* Κατηγορία: Σύστημα ή Εκδήλωση (πρώτη επιλογή) */
 var category=null;
@@ -357,14 +377,15 @@ $$('[data-cat]').forEach(function(b){
 });
 /* «Άλλη εκδήλωση» → ελεύθερο κείμενο */
 $('[name="event"]').addEventListener('change', function(){
-  $('[name="eventOther"]').classList.toggle('hidden', this.value!=='Άλλη εκδήλωση');
+  $('[name="eventOther"]').classList.toggle('hidden', this.value!==OTHER_EVENT);
 });
 
 /* Ενεργό «ταμείο/εκδήλωση» για filename & αποστολή */
 function effectiveFund(){
   if(category==='event'){
     var ev=$('[name="event"]').value;
-    if(ev==='Άλλη εκδήλωση') ev=($('[name="eventOther"]').value||'').trim();
+    if(ev===OTHER_EVENT) ev=($('[name="eventOther"]').value||'').trim();
+    else if(EVENT_NAMES[ev]) ev=ev+' · '+EVENT_NAMES[ev];
     return ev ? ('Εκδήλωση: '+ev) : '';
   }
   return $('[name="fund"]').value||'';
@@ -375,6 +396,7 @@ function loadFunds(){
   var done=false;
   window.__funds = function(res){ done=true;
     fill('fund', (res && res.ok && res.funds && res.funds.length) ? res.funds : FALLBACK_FUNDS);
+    if(res && res.ok && res.events && res.events.length) fillEvents(res.events);
     try{ var dr=JSON.parse(sessionStorage.getItem(DRAFT_KEY)||'{}'); if(dr.fund){ $('[name="fund"]').value=dr.fund; } }catch(e){}
   };
   if(API_URL.indexOf('http')===0){
@@ -689,7 +711,7 @@ function validate(){
   else if(category==='system'){ if(!$('[name="fund"]').value){showErr('fund');ok=false;} else clearErr('fund'); }
   else { // event
     var ev=$('[name="event"]').value;
-    if(!ev || (ev==='Άλλη εκδήλωση' && !val('eventOther'))){ showErr('event'); ok=false; } else clearErr('event');
+    if(!ev || (ev===OTHER_EVENT && !val('eventOther'))){ showErr('event'); ok=false; } else clearErr('event');
   }
 
   if(noReceipt){ if(!val('noReceiptReason')){showErr('noReceiptReason');ok=false;} else clearErr('noReceiptReason'); }
@@ -740,6 +762,7 @@ $('#f').addEventListener('submit', function(ev){
     subject:val('subject'), description:val('description'),
     category: category==='event' ? 'Εκδήλωση' : 'Σύστημα',
     fund:effectiveFund(), supplier:val('supplier'),
+    eventCode: (category==='event' && /^EV\d+$/.test($('[name="event"]').value)) ? $('[name="event"]').value : '',
     purchaseDate:$('[name="purchaseDate"]').value, amount:val('amount').replace(',','.'),
     payType: payType,
     returning: isDirect ? false : returning,
