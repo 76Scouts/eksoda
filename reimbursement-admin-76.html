@@ -336,7 +336,7 @@ function handleList(res){
   $('#count').textContent='';
   if(!res || !res.ok){ msg(res && res.error==='auth' ? 'Λάθος κλειδί.' : 'Σφάλμα φόρτωσης.','bad'); return; }
   currentRows = res.rows||[]; currentYear = res.year; picked={};
-  EVENTS_MAP={}; (res.events||[]).forEach(function(e){ EVENTS_MAP[e.code]=e; });
+  EVENTS_MAP={}; (res.events||[]).forEach(function(e){ if(e.code) EVENTS_MAP[e.code]=e; });
   var has = currentRows.length>0;
   $('#tools').style.display = has ? 'flex' : 'none';
   $('#filters').style.display = has ? 'flex' : 'none';

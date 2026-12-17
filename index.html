@@ -335,7 +335,11 @@ var FALLBACK_EVENTS = [
   {code:'EV01', name:'Συνάντηση Παλαιών & Φίλων 23/10'},
   {code:'EV02', name:'Gingerbread Ομάδας'},
   {code:'EV03', name:'Δημοπρασία πινάκων Αγέλης'},
-  {code:'EV04', name:'Ένα δώρο, ένα χαμόγελο'}
+  {code:'EV04', name:'Ένα δώρο, ένα χαμόγελο'},
+  // χωρίς κωδικό ακόμα (το αίτημα πάει TS με κενό κωδικό· όταν πάρουν EV## γράφεται στο Sheet)
+  {code:'', name:'Αγιασμός – Ανάβαση – Εναρκτήρια'}, {code:'', name:'Παλαιοί (Γενέθλια)'}, {code:'', name:'Χριστουγεννιάτικη'},
+  {code:'', name:'Λαμπάδες (Πασχαλινές)'}, {code:'', name:'Λαχνοί / Λαχειοφόρος'}, {code:'', name:'Burgerόψωμο (βαθμοφόροι)'},
+  {code:'', name:'Πορεία Βαθμοφόρων'}, {code:'', name:'Λοκμάδες'}, {code:'', name:'Μπούκκωμα – Αιμοδοσία'}, {code:'', name:'Τελική Εκδήλωση'}
 ];
 var OTHER_EVENT = 'Άλλη εκδήλωση';
 var EVENT_NAMES = {};
@@ -354,9 +358,14 @@ function fillEvents(list){
   while(el.options.length>1) el.remove(1);
   EVENT_NAMES={};
   (list||[]).forEach(function(e){
-    if(!e || !/^EV\d+$/.test(String(e.code||''))) return;          // μόνο εκδηλώσεις, ποτέ δράσεις
-    var o=document.createElement('option'); o.value=e.code; o.textContent=e.code+' · '+e.name; el.appendChild(o);
-    EVENT_NAMES[e.code]=e.name;
+    if(!e || !e.name) return;
+    var c=String(e.code||'');
+    if(c && !/^EV\d+$/.test(c)) return;                                // μόνο εκδηλώσεις (EV##), ποτέ δράσεις
+    if(!c && e.name===OTHER_EVENT) return;
+    var o=document.createElement('option');
+    if(c){ o.value=c; o.textContent=c+' · '+e.name; EVENT_NAMES[c]=e.name; }
+    else { o.value=e.name; o.textContent=e.name; }                      // χωρίς κωδικό ακόμα
+    el.appendChild(o);
   });
   var o=document.createElement('option'); o.value=OTHER_EVENT; o.textContent=OTHER_EVENT; el.appendChild(o);
   if(keep) el.value=keep;
